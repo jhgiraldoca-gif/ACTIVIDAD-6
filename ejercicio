@@ -1,0 +1,263 @@
+import javax.swing.*;
+import javax.swing.table.DefaultTableModel;
+import java.awt.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+
+public class AgendaApp extends JFrame {
+    private final GestorContactos gestor = new GestorContactos("friendsContact.txt");
+    private final JTextField txtNombre = new JTextField();
+    private final JTextField txtNumero = new JTextField();
+    private final JButton btnCreate = new JButton("Create");
+    private final JButton btnRead = new JButton("Read");
+    private final JButton btnUpdate = new JButton("Update");
+    private final JButton btnDelete = new JButton("Delete");
+    private final DefaultTableModel modelo =
+            new DefaultTableModel(new String[]{"Nombre", "Número"}, 0) {
+        @Override public boolean isCellEditable(int fila, int columna) { return false; }
+    };
+    private final JTable tabla = new JTable(modelo);
+    private final JLabel estado =
+            new JLabel("Presione Read para ver los contactos guardados", SwingConstants.CENTER);
+
+    // Entidad: un contacto se guarda en el archivo con el formato  Nombre!Numero
+    static class Contacto {
+        String nombre;
+        long numero;
+        Contacto(String nombre, long numero) { this.nombre = nombre; this.numero = numero; }
+        String aLinea() { return nombre + "!" + numero; }
+    }
+
+    // Acceso al archivo de texto: operaciones CRUD con RandomAccessFile
+    static class GestorContactos {
+        private final File archivo;
+        GestorContactos(String ruta) { archivo = new File(ruta); }
+
+        private RandomAccessFile abrir() throws IOException {
+            if (!archivo.exists()) archivo.createNewFile();
+            return new RandomAccessFile(archivo, "rw");
+        }
+        private static String leerLinea(RandomAccessFile raf) throws IOException {
+            byte[] bytes = raf.readLine().getBytes(StandardCharsets.ISO_8859_1);
+            return new String(bytes, StandardCharsets.UTF_8);
+        }
+        private static void escribirLinea(RandomAccessFile raf, String texto) throws IOException {
+            raf.write((texto + System.lineSeparator()).getBytes(StandardCharsets.UTF_8));
+        }
+        private static Contacto interpretar(String linea) {
+            String[] partes = linea.split("!");
+            if (partes.length != 2) return null;
+            try { return new Contacto(partes[0], Long.parseLong(partes[1].trim())); }
+            catch (NumberFormatException e) { return null; }
+        }
+
+        // CREATE: agrega un contacto al final del archivo si el nombre y el número no existen
+        boolean crear(Contacto nuevo) throws IOException {
+            try (RandomAccessFile raf = abrir()) {
+                while (raf.getFilePointer() < raf.length()) {
+                    Contacto c = interpretar(leerLinea(raf));
+                    boolean repetido = c != null
+                            && (c.nombre.equalsIgnoreCase(nuevo.nombre) || c.numero == nuevo.numero);
+                    if (repetido) return false;
+                }
+                escribirLinea(raf, nuevo.aLinea());
+                return true;
+            }
+        }
+
+        // READ: devuelve todos los contactos guardados en el archivo
+        List<Contacto> leer() throws IOException {
+            List<Contacto> lista = new ArrayList<>();
+            try (RandomAccessFile raf = abrir()) {
+                while (raf.getFilePointer() < raf.length()) {
+                    Contacto c = interpretar(leerLinea(raf));
+                    if (c != null) lista.add(c);
+                }
+            }
+            return lista;
+        }
+
+        // UPDATE: cambia el número de un contacto existente
+        boolean actualizar(String nombre, long nuevoNumero) throws IOException {
+            for (Contacto c : leer())
+                if (c.numero == nuevoNumero && !c.nombre.equalsIgnoreCase(nombre))
+                    throw new IllegalArgumentException("Ese número ya pertenece a otro contacto.");
+            return reescribir(nombre, nuevoNumero, false);
+        }
+
+        // DELETE: elimina un contacto por su nombre
+        boolean eliminar(String nombre) throws IOException { return reescribir(nombre, 0, true); }
+
+        // Recorre el archivo, copia las líneas a un temporal y luego lo devuelve al original
+        private boolean reescribir(String nombre, long nuevoNumero, boolean borrar)
+                throws IOException {
+            File temporal = new File("temp.txt");
+            boolean encontrado = false;
+            try (RandomAccessFile raf = abrir();
+                 RandomAccessFile tmp = new RandomAccessFile(temporal, "rw")) {
+                tmp.setLength(0);
+                while (raf.getFilePointer() < raf.length()) {
+                    String linea = leerLinea(raf);
+                    Contacto c = interpretar(linea);
+                    if (c != null && c.nombre.equalsIgnoreCase(nombre)) {
+                        encontrado = true;
+                        if (borrar) continue;
+                        linea = new Contacto(c.nombre, nuevoNumero).aLinea();
+                    }
+                    escribirLinea(tmp, linea);
+                }
+                if (encontrado) {
+                    raf.seek(0);
+                    tmp.seek(0);
+                    while (tmp.getFilePointer() < tmp.length()) escribirLinea(raf, leerLinea(tmp));
+                    raf.setLength(tmp.length());
+                }
+            } finally {
+                temporal.delete();
+            }
+            return encontrado;
+        }
+    }
+
+    public AgendaApp() {
+        setTitle("Agenda de Contactos"); setSize(620, 560); setLocationRelativeTo(null);
+        setDefaultCloseOperation(EXIT_ON_CLOSE); setResizable(false);
+        setLayout(new BorderLayout(10, 10));
+
+        JLabel titulo = new JLabel("GESTIÓN DE CONTACTOS", SwingConstants.CENTER);
+        titulo.setFont(new Font("Arial", Font.BOLD, 25));
+        titulo.setForeground(new Color(35, 65, 105));
+        JLabel subtitulo = new JLabel("Registro de contactos en un archivo de texto (CRUD)",
+                SwingConstants.CENTER);
+        subtitulo.setFont(new Font("Arial", Font.PLAIN, 14));
+        JPanel norte = new JPanel(new GridLayout(2, 1, 5, 5));
+        norte.setBorder(BorderFactory.createEmptyBorder(15, 15, 0, 15));
+        norte.add(titulo); norte.add(subtitulo);
+        add(norte, BorderLayout.NORTH);
+
+        JPanel formulario = new JPanel(new GridLayout(2, 2, 8, 8));
+        formulario.add(new JLabel("Nombre:")); formulario.add(txtNombre);
+        formulario.add(new JLabel("Número de teléfono:")); formulario.add(txtNumero);
+        JPanel botones = new JPanel(new GridLayout(1, 4, 8, 8));
+        botones.add(btnCreate); botones.add(btnRead);
+        botones.add(btnUpdate); botones.add(btnDelete);
+        JPanel superior = new JPanel(new BorderLayout(10, 12));
+        superior.add(formulario, BorderLayout.CENTER); superior.add(botones, BorderLayout.SOUTH);
+
+        tabla.setRowHeight(25);
+        tabla.getTableHeader().setFont(new Font("Arial", Font.BOLD, 13));
+        tabla.getSelectionModel().addListSelectionListener(e -> {
+            int fila = tabla.getSelectedRow();
+            if (!e.getValueIsAdjusting() && fila >= 0) {
+                txtNombre.setText(String.valueOf(modelo.getValueAt(fila, 0)));
+                txtNumero.setText(String.valueOf(modelo.getValueAt(fila, 1)));
+            }
+        });
+        JPanel centro = new JPanel(new BorderLayout(10, 10));
+        centro.setBorder(BorderFactory.createEmptyBorder(10, 20, 0, 20));
+        centro.add(superior, BorderLayout.NORTH);
+        centro.add(new JScrollPane(tabla), BorderLayout.CENTER);
+        add(centro, BorderLayout.CENTER);
+
+        estado.setBorder(BorderFactory.createEmptyBorder(0, 0, 20, 0));
+        add(estado, BorderLayout.SOUTH);
+
+        btnCreate.addActionListener(e -> crearContacto());
+        btnRead.addActionListener(e -> leerContactos());
+        btnUpdate.addActionListener(e -> actualizarContacto());
+        btnDelete.addActionListener(e -> eliminarContacto());
+    }
+
+    private String nombreIngresado() {
+        String nombre = txtNombre.getText().trim();
+        if (nombre.isEmpty()) throw new IllegalArgumentException("Ingrese el nombre del contacto.");
+        if (nombre.contains("!"))
+            throw new IllegalArgumentException("El nombre no puede contener el carácter '!'.");
+        return nombre;
+    }
+
+    private long numeroIngresado() {
+        long numero = Long.parseLong(txtNumero.getText().trim());
+        if (numero <= 0) throw new IllegalArgumentException("El número debe ser positivo.");
+        return numero;
+    }
+
+    private void mostrarContactos(String filtro) throws IOException {
+        modelo.setRowCount(0);
+        for (Contacto c : gestor.leer())
+            if (filtro.isEmpty() || c.nombre.toLowerCase().contains(filtro.toLowerCase()))
+                modelo.addRow(new Object[]{c.nombre, c.numero});
+        estado.setText(modelo.getRowCount() + " contacto(s) en la lista");
+    }
+
+    private void error(String mensaje, String titulo) {
+        JOptionPane.showMessageDialog(this, mensaje, titulo, JOptionPane.ERROR_MESSAGE);
+    }
+
+    private void crearContacto() {
+        try {
+            String nombre = nombreIngresado();
+            long numero = numeroIngresado();
+            if (gestor.crear(new Contacto(nombre, numero))) {
+                JOptionPane.showMessageDialog(this, "Contacto creado correctamente.", "Create",
+                        JOptionPane.INFORMATION_MESSAGE);
+                txtNombre.setText(""); txtNumero.setText("");
+                mostrarContactos("");
+            } else error("Ya existe un contacto con ese nombre o número.", "Contacto repetido");
+        } catch (NumberFormatException ex) {
+            error("Ingrese un número válido (solo dígitos).", "Dato incorrecto");
+        } catch (IllegalArgumentException ex) { error(ex.getMessage(), "Dato incorrecto");
+        } catch (IOException ex) {
+            error("No fue posible acceder al archivo: " + ex.getMessage(), "Error");
+        }
+    }
+
+    private void leerContactos() {
+        try { mostrarContactos(txtNombre.getText().trim()); }
+        catch (IOException ex) {
+            error("No fue posible leer el archivo: " + ex.getMessage(), "Error");
+        }
+    }
+
+    private void actualizarContacto() {
+        try {
+            String nombre = nombreIngresado();
+            long numero = numeroIngresado();
+            if (gestor.actualizar(nombre, numero)) {
+                JOptionPane.showMessageDialog(this, "Contacto actualizado correctamente.", "Update",
+                        JOptionPane.INFORMATION_MESSAGE);
+                mostrarContactos("");
+            } else error("No existe un contacto con ese nombre.", "No encontrado");
+        } catch (NumberFormatException ex) {
+            error("Ingrese un número válido (solo dígitos).", "Dato incorrecto");
+        } catch (IllegalArgumentException ex) { error(ex.getMessage(), "Dato incorrecto");
+        } catch (IOException ex) {
+            error("No fue posible acceder al archivo: " + ex.getMessage(), "Error");
+        }
+    }
+
+    private void eliminarContacto() {
+        try {
+            String nombre = nombreIngresado();
+            int opcion = JOptionPane.showConfirmDialog(this,
+                    "¿Desea eliminar el contacto " + nombre + "?", "Delete",
+                    JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+            if (opcion != JOptionPane.YES_OPTION) return;
+            if (gestor.eliminar(nombre)) {
+                JOptionPane.showMessageDialog(this, "Contacto eliminado correctamente.", "Delete",
+                        JOptionPane.INFORMATION_MESSAGE);
+                txtNombre.setText(""); txtNumero.setText("");
+                mostrarContactos("");
+            } else error("No existe un contacto con ese nombre.", "No encontrado");
+        } catch (IllegalArgumentException ex) { error(ex.getMessage(), "Dato incorrecto");
+        } catch (IOException ex) {
+            error("No fue posible acceder al archivo: " + ex.getMessage(), "Error");
+        }
+    }
+
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> new AgendaApp().setVisible(true));
+    }
+}
